@@ -26,12 +26,28 @@ def setup_control_server() -> None:
         4. Close server_sock in a finally block.
     """
     global _control_conn
-    pass
+    server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server_sock.bind((CONTROL_HOST, CONTROL_PORT))
+    server_sock.listen()
+    server_sock.settimeout(1.0)
+    print(f"Control server listening on {CONTROL_HOST}:{CONTROL_PORT}")
+    try:
+        while not shared_state.stop_event.is_set():
+            try:
+                conn, addr = server_sock.accept()
+                print(f"Control client connected from {addr}")
+                _control_conn = conn
+                break
+            except socket.timeout:
+                continue
+    finally:
+        server_sock.close()
 
 
 def get_control_conn() -> socket.socket | None:
     """Return the active control connection socket, or None if not yet connected."""
-    pass
+    return _control_conn
 
 
 def clear_control_conn() -> None:
@@ -39,4 +55,4 @@ def clear_control_conn() -> None:
     Called by send_controls_task after a send failure.
     """
     global _control_conn
-    pass
+    _control_conn = None

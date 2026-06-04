@@ -35,7 +35,36 @@ def setup_cameras() -> None:
         3. Sleep 1 second between attempts if either camera is still unconnected.
     """
     global front_camera_sock, back_camera_sock
-    pass
+
+    print("Connecting to Cameras...")
+    front_connected = False
+    back_connected = False
+
+    while not shared_state.stop_event.is_set() and not (front_connected and back_connected):
+        if not front_connected:
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.settimeout(1.0)
+                s.connect((CAMERA_HOST, FRONT_CAMERA_PORT))
+                front_camera_sock = s
+                print("Connected to Front Camera successfully.")
+                front_connected = True
+            except Exception:
+                pass
+
+        if not back_connected:
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.settimeout(1.0)
+                s.connect((CAMERA_HOST, BACK_CAMERA_PORT))
+                back_camera_sock = s
+                print("Connected to Back Camera successfully.")
+                back_connected = True
+            except Exception:
+                pass
+
+        if not (front_connected and back_connected):
+            time.sleep(1)
 
 
 def read_single_camera(
@@ -66,7 +95,47 @@ def read_single_camera(
         window_name: OpenCV window title used for display.
         data_key:    Key in shared_data to write the decoded np.ndarray frame.
     """
-    pass
+    if sock is None:
+        return
+
+    try:
+        latest_frame_data = None
+
+        # Read the first available frame
+        length_bytes = _recv_exact(sock, 4)
+        if length_bytes is None:
+            return
+        image_length = int.from_bytes(length_bytes, 'little')
+        frame_data = _recv_exact(sock, image_length)
+        if frame_data is not None:
+            latest_frame_data = frame_data
+
+        # Drain any additional queued frames; keep the most recent one
+        while not shared_state.stop_event.is_set():
+            readable, _, _ = select.select([sock], [], [], 0.0)
+            if not readable:
+                break
+
+            length_bytes = _recv_exact(sock, 4)
+            if length_bytes is None:
+                break
+            image_length = int.from_bytes(length_bytes, 'little')
+            frame_data = _recv_exact(sock, image_length)
+            if frame_data is not None:
+                latest_frame_data = frame_data
+
+        if latest_frame_data is not None:
+            np_arr = np.frombuffer(latest_frame_data, np.uint8)
+            frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+            if frame is not None:
+                with data_lock:
+                    shared_data[data_key] = frame
+                frame_resized = cv2.resize(frame, (640, 480))
+                cv2.imshow(window_name, frame_resized)
+                cv2.waitKey(1)
+
+    except Exception:
+        pass
 
 
 def _recv_exact(sock: socket.socket, length: int) -> bytes | None:
@@ -75,4 +144,12 @@ def _recv_exact(sock: socket.socket, length: int) -> bytes | None:
     Accumulate packets in a loop until exactly `length` bytes are received,
     or stop_event is set, or the connection drops (recv returns empty bytes).
     """
-    pass
+    buf = b''
+    while len(buf) < length:
+        if shared_state.stop_event.is_set():
+            return None
+        packet = sock.recv(length - len(buf))
+        if not packet:
+            return None
+        buf += packet
+    return buf

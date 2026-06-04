@@ -31,33 +31,72 @@ from config import (
 
 
 def main() -> None:
-    # TODO: Start network connection threads (daemon=True) for:
-    #         setup_control_server  — listens for the simulator control client
-    #         setup_cameras         — connects to front (8080) and back (8082) camera streams
+    print("Initializing Speed Trials 2D...")
 
-    # TODO: Instantiate four RTTask objects with the correct scheduling parameters:
-    #   t_front_camera — name="ReadFrontCamera", period=CAMERA_TASK_PERIOD,
-    #                    priority=TaskPriority.HIGH, execute_func=read_front_camera_task
-    #   t_back_camera  — name="ReadBackCamera",  period=CAMERA_TASK_PERIOD,
-    #                    priority=TaskPriority.HIGH, execute_func=read_back_camera_task
-    #   t_processing   — name="Processing",      period=PROCESSING_TASK_PERIOD,
-    #                    priority=TaskPriority.MEDIUM, execute_func=processing_task
-    #   t_controls     — name="SendControls",    period=CONTROL_TASK_PERIOD,
-    #                    priority=TaskPriority.HIGH, execute_func=send_controls_task
+    # Start network connection threads (daemon so they die if main exits early)
+    threading.Thread(target=setup_control_server, daemon=True).start()
+    threading.Thread(target=setup_cameras, daemon=True).start()
 
-    # TODO: Start all four RTTask threads
+    print("\n--- Starting Real-Time Tasks (awaiting connections dynamically) ---\n")
 
-    # TODO: Keep the main thread alive until shared_state.stop_event is set.
-    #       Catch KeyboardInterrupt and call shared_state.stop_event.set() to trigger shutdown.
+    # Instantiate four RTTask objects with scheduling parameters from config
+    t_front_camera = RTTask(
+        name="ReadFrontCamera",
+        period=CAMERA_TASK_PERIOD,
+        priority=TaskPriority.HIGH,
+        execute_func=read_front_camera_task,
+    )
+    t_back_camera = RTTask(
+        name="ReadBackCamera",
+        period=CAMERA_TASK_PERIOD,
+        priority=TaskPriority.HIGH,
+        execute_func=read_back_camera_task,
+    )
+    t_processing = RTTask(
+        name="Processing",
+        period=PROCESSING_TASK_PERIOD,
+        priority=TaskPriority.MEDIUM,
+        execute_func=processing_task,
+    )
+    t_controls = RTTask(
+        name="SendControls",
+        period=CONTROL_TASK_PERIOD,
+        priority=TaskPriority.HIGH,
+        execute_func=send_controls_task,
+    )
 
-    # TODO: Join all four RTTask threads so they finish their current cycle cleanly.
+    # Start all four RT tasks
+    t_front_camera.start()
+    t_back_camera.start()
+    t_processing.start()
+    t_controls.start()
 
-    # TODO: Close networking resources:
-    #         networking.camera_client.front_camera_sock (if open)
-    #         networking.camera_client.back_camera_sock  (if open)
-    #         networking.control_server.get_control_conn() (if not None)
-    #       Then call cv2.destroyAllWindows().
-    pass
+    # Keep main thread alive until stop_event is set or Ctrl+C received
+    try:
+        while not shared_state.stop_event.is_set():
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        print("\nKeyboard Interrupt detected. Stopping system...")
+        shared_state.stop_event.set()
+
+    # Wait for all RT tasks to finish their current cycle cleanly
+    t_front_camera.join()
+    t_back_camera.join()
+    t_processing.join()
+    t_controls.join()
+
+    # Close networking resources
+    import networking.camera_client as _cam
+    import networking.control_server as _ctrl
+    if _cam.front_camera_sock:
+        _cam.front_camera_sock.close()
+    if _cam.back_camera_sock:
+        _cam.back_camera_sock.close()
+    conn = _ctrl.get_control_conn()
+    if conn is not None:
+        conn.close()
+    cv2.destroyAllWindows()
+    print("System stopped cleanly.")
 
 
 if __name__ == '__main__':
