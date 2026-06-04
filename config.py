@@ -1,0 +1,51 @@
+# =============================================================
+# Speed Trials 2D — Central Configuration
+# All tunables live here. Do not hard-code values elsewhere.
+# Tune this file against live simulator footage.
+# =============================================================
+
+# ---- Network ----
+CAMERA_HOST: str = '127.0.0.1'
+FRONT_CAMERA_PORT: int = 8080
+BACK_CAMERA_PORT: int = 8082
+CONTROL_HOST: str = '127.0.0.1'
+CONTROL_PORT: int = 8081
+
+# ---- Task Scheduling (seconds) ----
+CAMERA_TASK_PERIOD: float = 0.005
+PROCESSING_TASK_PERIOD: float = 0.005
+CONTROL_TASK_PERIOD: float = 0.005
+
+# ---- Token Detection (HSV bounds) ----
+MIN_TOKEN_AREA: int = 200            # minimum contour area in pixels²
+
+# Green token (+10% speed — collect these)
+GREEN_HSV_LOWER = (40, 100, 100)
+GREEN_HSV_UPPER = (80, 255, 255)
+
+# Red token (-20% speed — avoid these)
+# Two ranges because hue wraps around 0/180 in OpenCV HSV
+RED_HSV_LOWER1 = (0, 120, 70)
+RED_HSV_UPPER1 = (10, 255, 255)
+RED_HSV_LOWER2 = (170, 120, 70)
+RED_HSV_UPPER2 = (180, 255, 255)
+
+# Yellow token (randomised effects — handle carefully)
+YELLOW_HSV_LOWER = (20, 100, 100)
+YELLOW_HSV_UPPER = (35, 255, 255)
+
+# ---- Scene Detection ----
+LOW_BRIGHTNESS_THRESHOLD: int = 50          # mean pixel value below this = low brightness event
+LANE_CENTER_PIXEL: int = 320                # expected horizontal centre of 640 px frame
+TRAILING_CAR_MIN_AREA_RATIO: float = 0.05  # trailing car must occupy at least this fraction of frame
+TRAILING_CAR_WIDTH_RATIO: float = 0.6      # trailing car contour must span this fraction of frame width
+
+# ---- Control ----
+STEERING_TAP_DURATION: float = 0.05   # seconds to hold steering input before returning to 0
+DEFAULT_ACCELERATION: float = 1.0     # constant forward acceleration value
+LANE_CHANGE_STEER: float = 1.0        # absolute steering value for a lane change tap
+LANE_CHANGE_HOLD_TIME: float = 0.3    # how long the state machine stays in a lane-change state (s)
+
+# ---- Token Proximity Thresholds ----
+TOKEN_NEAR_Y: int = 200              # y-pixel below which a token is considered "near" (0 = top)
+TOKEN_CENTER_DEADBAND: int = 40      # pixel deadband for green token centering (avoids oscillation)
