@@ -26,7 +26,14 @@ def handle_events(scene_state: dict | None, state_machine: StateMachine) -> None
         scene_state:   Output of scene_detector.detect_scene(), or None.
         state_machine: The shared StateMachine instance (may be mutated).
     """
-    pass
+    if scene_state is None:
+        return
+
+    if scene_state.get('trailing_car_detected', False):
+        _handle_trailing_car(state_machine)
+
+    if scene_state.get('brightness_low', False):
+        _handle_low_brightness()
 
 
 # ---------------------------------------------------------------------------
@@ -42,7 +49,8 @@ def _handle_trailing_car(state_machine: StateMachine) -> None:
            call state_machine.force_lane_change('left').
            (Do nothing if a lane change is already in progress.)
     """
-    pass
+    if state_machine.state not in (DriveState.LANE_CHANGE_LEFT, DriveState.LANE_CHANGE_RIGHT):
+        state_machine.force_lane_change('left')
 
 
 def _handle_low_brightness() -> None:

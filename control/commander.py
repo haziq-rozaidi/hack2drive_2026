@@ -52,7 +52,9 @@ class Commander:
         Returns:
             (steering_input, acceleration_input) ready to pack and send to the simulator.
         """
-        pass
+        now = time.time()
+        steering_input = self._compute_tap_steering(now, steering_target)
+        return (steering_input, accel_target)
 
     # ------------------------------------------------------------------
     # Private helpers
@@ -70,4 +72,21 @@ class Commander:
                    else reset self._tap_start = None, self._tap_value = 0.0.
             3. Return 0.0.
         """
-        pass
+        # Step 1: Start a new tap if target is non-zero and no tap is active
+        if target != 0.0 and self._tap_start is None:
+            self._tap_start = now
+            self._tap_value = target
+
+        # Step 2: Check if a tap is currently active
+        if self._tap_start is not None:
+            elapsed = now - self._tap_start
+            if elapsed < STEERING_TAP_DURATION:
+                # Tap is still within duration; hold the value
+                return self._tap_value
+            else:
+                # Tap duration expired; reset
+                self._tap_start = None
+                self._tap_value = 0.0
+
+        # Step 3: Return 0.0 (no active tap)
+        return 0.0

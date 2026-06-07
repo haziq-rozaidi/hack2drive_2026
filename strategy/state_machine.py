@@ -85,7 +85,67 @@ class StateMachine:
             token_detections: Output of token_detector.detect_tokens().
             scene_state:      Output of scene_detector.detect_scene(), or None.
         """
-        pass
+        # ---- Priority 1: Timed lane change in progress ----
+        if self.state in (DriveState.LANE_CHANGE_LEFT, DriveState.LANE_CHANGE_RIGHT):
+            if self._time_in_state() < LANE_CHANGE_HOLD_TIME:
+                # Hold lane change: return current direction
+                steering = -1.0 if self.state == DriveState.LANE_CHANGE_LEFT else 1.0
+                return (self.state, steering, 1.0)
+            else:
+                # Lane change hold time expired; transition back to CRUISE
+                self._transition(DriveState.CRUISE)
+
+        # ---- Priority 2: Trailing car event ----
+        if scene_state is not None and scene_state.get('trailing_car_detected', False):
+            self._transition(DriveState.LANE_CHANGE_LEFT)
+            return (self.state, -1.0, 1.0)
+
+        # ---- Priority 3: Nearby red token ----
+        red_tokens = [
+            t for t in token_detections
+            if t.get('type') == 'red' and t.get('center', (0, 0))[1] > TOKEN_NEAR_Y
+        ]
+        if red_tokens:
+            # Take largest red token
+            red_token = max(red_tokens, key=lambda t: t.get('area', 0))
+            token_x = red_token['center'][0]
+            # Lane change away from token
+            if token_x < LANE_CENTER_PIXEL:
+                # Token on left; move right
+                self._transition(DriveState.LANE_CHANGE_RIGHT)
+                return (self.state, 1.0, 1.0)
+            else:
+                # Token on right; move left
+                self._transition(DriveState.LANE_CHANGE_LEFT)
+                return (self.state, -1.0, 1.0)
+
+        # ---- Priority 4: Nearby green token ----
+        green_tokens = [
+            t for t in token_detections
+            if t.get('type') == 'green' and t.get('center', (0, 0))[1] > TOKEN_NEAR_Y
+        ]
+        if green_tokens:
+            # Take largest green token
+            green_token = max(green_tokens, key=lambda t: t.get('area', 0))
+            token_x = green_token['center'][0]
+            self._transition(DriveState.COLLECT_TOKEN)
+
+            # Steer toward token center with deadband
+            left_bound = LANE_CENTER_PIXEL - TOKEN_CENTER_DEADBAND
+            right_bound = LANE_CENTER_PIXEL + TOKEN_CENTER_DEADBAND
+
+            if token_x < left_bound:
+                steering = -0.5  # Steer left
+            elif token_x > right_bound:
+                steering = 0.5   # Steer right
+            else:
+                steering = 0.0   # Within deadband; no steering
+
+            return (self.state, steering, 1.0)
+
+        # ---- Priority 5: Default — cruise ----
+        self._transition(DriveState.CRUISE)
+        return (self.state, 0.0, 1.0)
 
     def force_lane_change(self, direction: str) -> None:
         """
@@ -95,7 +155,10 @@ class StateMachine:
             direction: 'left'  → transition to LANE_CHANGE_LEFT
                        'right' → transition to LANE_CHANGE_RIGHT
         """
-        pass
+        if direction == 'left':
+            self._transition(DriveState.LANE_CHANGE_LEFT)
+        elif direction == 'right':
+            self._transition(DriveState.LANE_CHANGE_RIGHT)
 
     # ------------------------------------------------------------------
     # Private helpers
@@ -103,8 +166,10 @@ class StateMachine:
 
     def _transition(self, new_state: DriveState) -> None:
         """Transition to new_state and reset _state_entry_time. No-op if already in that state."""
-        pass
+        if self.state != new_state:
+            self.state = new_state
+            self._state_entry_time = time.time()
 
     def _time_in_state(self) -> float:
         """Return seconds elapsed since the last call to _transition."""
-        pass
+        return time.time() - self._state_entry_time
