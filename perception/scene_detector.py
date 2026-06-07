@@ -14,6 +14,8 @@ Returned dict (all keys always present):
     }
 
 Tune threshold constants in config.py against live simulator footage.
+
+AI assistance: generated with Claude (Anthropic) using docs/getting_started.md and docs/plan.md
 """
 
 import cv2
@@ -40,21 +42,24 @@ def detect_scene(
             'trailing_car_detected': bool,
             'brightness_low':        bool,
         }
-
-    Steps:
-        1. Initialise result with default values (0.0, False, False).
-        2. If front_frame is not None:
-               result['lane_center_offset'] = _estimate_lane_offset(front_frame)
-               result['brightness_low']     = _check_low_brightness(front_frame)
-        3. If back_frame is not None:
-               result['trailing_car_detected'] = _detect_trailing_car(back_frame)
-        4. Return result.
-
-    Args:
-        front_frame: BGR frame from the front camera (or None if not yet available).
-        back_frame:  BGR frame from the back camera (or None if not yet available).
     """
-    pass
+    # Step 1: Safe defaults — returned as-is if cameras are not ready yet
+    result = {
+        'lane_center_offset':    0.0,
+        'trailing_car_detected': False,
+        'brightness_low':        False,
+    }
+
+    # Step 2: Front camera — lane offset + brightness
+    if front_frame is not None:
+        result['lane_center_offset'] = _estimate_lane_offset(front_frame)
+        result['brightness_low']     = _check_low_brightness(front_frame)
+
+    # Step 3: Back camera — trailing car
+    if back_frame is not None:
+        result['trailing_car_detected'] = _detect_trailing_car(back_frame)
+
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -65,41 +70,69 @@ def _estimate_lane_offset(frame: np.ndarray) -> float:
     """
     Estimate the car's horizontal offset from the road centre in pixels.
 
-    Positive value → detected road centre is right of frame centre (car drifts left).
-    Negative value → detected road centre is left of frame centre (car drifts right).
-
-    Suggested approach:
-        1. Crop the bottom ~35% of the frame (road markings are most visible there).
-        2. Convert ROI to greyscale → GaussianBlur → Canny edge detection.
-        3. Sum edge pixel values per column (np.sum along axis=0).
-        4. Find columns whose sum exceeds 30% of the maximum column sum.
-        5. offset = mean(lane_cols) - LANE_CENTER_PIXEL
-        6. Return 0.0 if no edge columns are found.
+    Positive value -> detected road centre is right of frame centre (car drifts left).
+    Negative value -> detected road centre is left of frame centre (car drifts right).
     """
-    pass
+    h, w = frame.shape[:2]
+
+    # Step 1: Crop bottom 35% of frame — road markings are most visible here
+    roi_start = int(h * 0.65)
+    roi = frame[roi_start:, :]
+
+    # Step 2: Greyscale -> blur -> Canny edges
+    grey   = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(grey, (5, 5), 0)
+    edges  = cv2.Canny(blurred, 50, 150)
+
+    # Step 3: Sum edge pixels per column
+    col_sums = np.sum(edges, axis=0)
+
+    if col_sums.max() == 0:
+        return 0.0
+
+    # Step 4: Keep columns whose sum is at least 30% of the max
+    threshold = col_sums.max() * 0.30
+    lane_cols = np.where(col_sums >= threshold)[0]
+
+    if len(lane_cols) == 0:
+        return 0.0
+
+    # Step 5: offset = mean of lane columns - expected centre pixel
+    road_centre = float(np.mean(lane_cols))
+    return road_centre - LANE_CENTER_PIXEL
 
 
 def _check_low_brightness(frame: np.ndarray) -> bool:
     """
     Return True if the mean brightness of the frame is below LOW_BRIGHTNESS_THRESHOLD.
-
-    Suggested approach:
-        Convert frame to greyscale; compute np.mean; compare to LOW_BRIGHTNESS_THRESHOLD.
     """
-    pass
+    grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    return float(np.mean(grey)) < LOW_BRIGHTNESS_THRESHOLD
 
 
 def _detect_trailing_car(back_frame: np.ndarray) -> bool:
     """
     Return True if a large vehicle is detected approaching from behind.
-
-    Suggested approach:
-        1. Convert back_frame to greyscale → GaussianBlur → Canny edges.
-        2. Find contours; compute bounding rect for each.
-        3. Return True if any contour satisfies all three conditions:
-               area  >= frame_area * TRAILING_CAR_MIN_AREA_RATIO
-               width >= frame_width * TRAILING_CAR_WIDTH_RATIO
-               height >= frame_height * 0.3
-        4. Return False if no such contour exists.
     """
-    pass
+    h, w  = back_frame.shape[:2]
+    frame_area = h * w
+
+    # Greyscale -> blur -> Canny
+    grey    = cv2.cvtColor(back_frame, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(grey, (5, 5), 0)
+    edges   = cv2.Canny(blurred, 50, 150)
+
+    contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    for contour in contours:
+        area = cv2.contourArea(contour)
+        cx, cy, cw, ch = cv2.boundingRect(contour)
+
+        area_ok   = area >= frame_area * TRAILING_CAR_MIN_AREA_RATIO
+        width_ok  = cw   >= w          * TRAILING_CAR_WIDTH_RATIO
+        height_ok = ch   >= h          * 0.3
+
+        if area_ok and width_ok and height_ok:
+            return True
+
+    return False
