@@ -16,8 +16,8 @@ import time
 import cv2
 import numpy as np
 
-import shared_state
-from shared_state import data_lock, shared_data
+from core import shared_state
+from core.shared_state import data_lock, shared_data
 from config import CAMERA_HOST, FRONT_CAMERA_PORT, BACK_CAMERA_PORT
 
 # Module-level sockets — assigned once by setup_cameras(); read by task wrappers

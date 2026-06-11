@@ -9,7 +9,7 @@ Public interface:
 
 import socket
 
-import shared_state
+from core import shared_state
 from config import CONTROL_HOST, CONTROL_PORT
 
 _control_conn: socket.socket | None = None
