@@ -13,11 +13,11 @@ import time
 
 import cv2
 
-import shared_state
-from rtos import RTTask, TaskPriority
+from core import shared_state
+from core.rtos import RTTask, TaskPriority
 from networking.camera_client import setup_cameras
 from networking.control_server import setup_control_server
-from tasks import (
+from core.tasks import (
     read_front_camera_task,
     read_back_camera_task,
     processing_task,

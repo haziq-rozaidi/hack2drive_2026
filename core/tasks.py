@@ -25,7 +25,7 @@ from perception.scene_detector import detect_scene
 from strategy.state_machine import StateMachine
 from strategy.event_handler import handle_events
 from control.commander import Commander
-from shared_state import data_lock, shared_data
+from core.shared_state import data_lock, shared_data
 from config import DEFAULT_ACCELERATION
 
 # Single instances shared across all cycles

@@ -1,3 +1,9 @@
+import sys
+import os
+
+# Ensure the project root is on sys.path when this script is run directly
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
 import cv2
 
 from perception.token_detector import detect_tokens
