@@ -130,6 +130,11 @@ def read_single_camera(
             if frame is not None:
                 with data_lock:
                     shared_data[data_key] = frame
+                    # Record timestamp so tasks.py can detect stale frames (Phase 2)
+                    if data_key == 'latest_front_frame':
+                        shared_data['front_frame_time'] = time.time()
+                    else:
+                        shared_data['back_frame_time'] = time.time()
                 frame_resized = cv2.resize(frame, (640, 480))
                 cv2.imshow(window_name, frame_resized)
                 cv2.waitKey(1)

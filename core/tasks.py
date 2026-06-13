@@ -17,6 +17,7 @@ Pipeline per processing cycle:
 """
 
 import struct
+import time
 
 import networking.camera_client as cam
 from networking.control_server import clear_control_conn, get_control_conn
@@ -26,7 +27,7 @@ from strategy.state_machine import StateMachine
 from strategy.event_handler import handle_events
 from control.commander import Commander
 from core.shared_state import data_lock, shared_data
-from config import DEFAULT_ACCELERATION
+from config import DEFAULT_ACCELERATION, FRAME_STALENESS_THRESHOLD
 
 # Single instances shared across all cycles
 _state_machine = StateMachine()
@@ -64,13 +65,33 @@ def processing_task() -> None:
         8. Write token_detections, scene_state, steering_input, acceleration_input
            to shared_data under data_lock.
     """
-    # Step 1: Read frames under lock
+    # Step 1: Read frames and Phase 2 event state under lock
     with data_lock:
         front_frame = shared_data['latest_front_frame']
         back_frame = shared_data['latest_back_frame']
+        front_frame_time = shared_data.get('front_frame_time')
+        phase2_snapshot = {
+            'game_start_time':      shared_data.get('game_start_time'),
+            'low_light_active':     shared_data.get('low_light_active', False),
+            'light_restored':       shared_data.get('light_restored', False),
+            'chasing_car_count':    shared_data.get('chasing_car_count', 0),
+            'chasing_car_active':   shared_data.get('chasing_car_active', False),
+            'police_active':        shared_data.get('police_active', False),
+            'police_start_time':    shared_data.get('police_start_time'),
+            'police_red_collected': shared_data.get('police_red_collected', False),
+        }
 
     # Step 2: Early return if no front frame yet
     if front_frame is None:
+        return
+
+    # Stale-frame guard: if the last decoded frame is older than the threshold,
+    # hold the last safe output instead of driving on outdated perception.
+    if front_frame_time is not None and (time.time() - front_frame_time) > FRAME_STALENESS_THRESHOLD:
+        print("[processing_task] WARNING: Front frame is stale — holding last safe output.")
+        with data_lock:
+            shared_data['steering_input'] = 0.0
+            shared_data['acceleration_input'] = DEFAULT_ACCELERATION
         return
 
     # Initialise fallback outputs (car drives forward if pipeline fails)
@@ -80,18 +101,19 @@ def processing_task() -> None:
     acceleration_input: float = DEFAULT_ACCELERATION
 
     try:
-        # Step 3: Detect tokens
-        token_detections = detect_tokens(front_frame)
+        # Step 3: Detect tokens — pass police_mode so Member B can prioritise red tokens
+        token_detections = detect_tokens(front_frame, police_mode=phase2_snapshot['police_active'])
 
         # Step 4: Detect scene
         scene_state = detect_scene(front_frame, back_frame)
 
-        # Step 5: Handle events
-        handle_events(scene_state, _state_machine)
+        # Step 5: Handle events — pass live shared_data dict (by reference) so event handler
+        # can write Phase 2 state without importing shared_state directly
+        handle_events(scene_state, shared_data, _state_machine)
 
-        # Step 6: State machine update → (state, steering_target, accel_target)
+        # Step 6: State machine update — pass Phase 2 snapshot for challenge-aware decisions
         _state, steering_target, accel_target = _state_machine.update(
-            token_detections, scene_state
+            token_detections, scene_state, phase2_snapshot
         )
 
         # Step 7: Generate concrete control signals
@@ -124,10 +146,17 @@ def send_controls_task() -> None:
     if conn is None:
         return
 
-    # Step 2: Read control values under lock
+    # Step 2: Read control values and Phase 2 light-penalty flags under lock
     with data_lock:
         steering_input = shared_data['steering_input']
         acceleration_input = shared_data['acceleration_input']
+        low_light_active = shared_data.get('low_light_active', False)
+        light_restored = shared_data.get('light_restored', False)
+
+    # Phase 2 — Challenge 1: apply 10% speed penalty while low-light event is active
+    # and the restoring action has not yet been sent.
+    if low_light_active and not light_restored:
+        acceleration_input *= 0.9
 
     # Step 3: Pack and send
     try:
