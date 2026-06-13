@@ -52,5 +52,9 @@ class RTTask(threading.Thread):
             self.execute_func()
             exec_time = time.time() - start_time
             sleep_time = self.period - exec_time
-            if sleep_time > 0:
-                time.sleep(sleep_time)
+            if exec_time > self.period:
+                print(
+                    f"[{self.name}] WARNING: Deadline missed — "
+                    f"exec {exec_time * 1000:.2f}ms > period {self.period * 1000:.2f}ms"
+                )
+            time.sleep(max(0.0, sleep_time))

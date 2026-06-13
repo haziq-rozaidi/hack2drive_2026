@@ -71,6 +71,12 @@ def main() -> None:
     t_processing.start()
     t_controls.start()
 
+    # Record the wall-clock time when all tasks are live (used by Phase 2 event handler
+    # to compute elapsed time for challenge windows)
+    with shared_state.data_lock:
+        shared_state.shared_data['game_start_time'] = time.time()
+    print(f"game_start_time recorded: {shared_state.shared_data['game_start_time']:.3f}")
+
     # Keep main thread alive until stop_event is set or Ctrl+C received
     try:
         while not shared_state.stop_event.is_set():
