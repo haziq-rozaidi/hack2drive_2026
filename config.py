@@ -49,3 +49,24 @@ LANE_CHANGE_HOLD_TIME: float = 0.3    # how long the state machine stays in a la
 # ---- Token Proximity Thresholds ----
 TOKEN_NEAR_Y: int = 200              # y-pixel below which a token is considered "near" (0 = top)
 TOKEN_CENTER_DEADBAND: int = 40      # pixel deadband for green token centering (avoids oscillation)
+
+# =============================================================
+# Phase 2 — New constants for Challenge 1, 2, 3 and frame health
+# =============================================================
+
+# ---- Challenge 1 — Low Light ----
+LOW_LIGHT_RESTORE_ACCEL: float = -1.0      # acceleration value sent once to restore the light
+
+# ---- Challenge 2 — Chasing Car ----
+CHASING_CAR_DEADLINE_1: float = 10.0               # seconds to avoid on first appearance
+CHASING_CAR_DEADLINE_2: float = 3.0                # seconds to avoid on second appearance
+LANE_CHANGE_HOLD_TIME_EMERGENCY: float = 0.15      # tighter hold duration for urgent lane change
+
+# ---- Challenge 3 — Police Car ----
+POLICE_EVENT_DURATION: float = 10.0                # seconds the police event window stays open
+POLICE_CAR_MIN_AREA_RATIO: float = 0.08            # min contour area fraction to confirm police car
+POLICE_CAR_HSV_BLUE_LOWER = (100, 150, 100)        # HSV lower bound for police emergency lights
+POLICE_CAR_HSV_BLUE_UPPER = (130, 255, 255)        # HSV upper bound for police emergency lights
+
+# ---- Frame Health ----
+FRAME_STALENESS_THRESHOLD: float = 1.0     # seconds before a frame is considered stale
