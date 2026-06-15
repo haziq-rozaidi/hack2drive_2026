@@ -7,10 +7,13 @@ Implements tap steering as required by the game rules:
     Steer right:  steering = 0.0 → +1.0 (held for STEERING_TAP_DURATION) → 0.0
     Steer left:   steering = 0.0 → -1.0 (held for STEERING_TAP_DURATION) → 0.0
 
-Acceleration is passed through directly without modification.
+Emergency mode bypasses the tap delay and applies the steering value directly
+for the current cycle. Used by EMERGENCY_LANE_CHANGE state.
+
+Acceleration is clamped to [-1.0, 1.0] and passed through without modification.
 
 Public interface:
-    Commander.generate_controls(steering_target, accel_target) -> (float, float)
+    Commander.generate_controls(steering_target, accel_target, emergency) -> (float, float)
 """
 
 import time
@@ -33,25 +36,37 @@ class Commander:
         self,
         steering_target: float,
         accel_target: float,
+        emergency: bool = False,
     ) -> tuple[float, float]:
         """
         Translate steering and acceleration targets into output control values.
 
-        Tap-steering behaviour:
+        Tap-steering behaviour (non-emergency):
             - When a non-zero steering_target arrives and no tap is active, start a new tap.
             - Hold the tap value for STEERING_TAP_DURATION seconds, then return to 0.0.
             - Ignore new steering requests while a tap is already active.
 
-        Acceleration:
-            - Pass accel_target through directly as a float.
+        Emergency mode:
+            - Cancel any active tap and apply steering_target directly for this cycle.
+            - Used by EMERGENCY_LANE_CHANGE to skip tap delay.
 
         Args:
             steering_target: Desired steering direction in [-1.0, 1.0].
             accel_target:    Desired acceleration in [-1.0, 1.0].
+            emergency:       If True, bypass tap delay and output steering directly.
 
         Returns:
             (steering_input, acceleration_input) ready to pack and send to the simulator.
         """
+        steering_target = max(-1.0, min(1.0, steering_target))
+        accel_target = max(-1.0, min(1.0, accel_target))
+
+        if emergency:
+            # Bypass tap — cancel any active tap and output directly
+            self._tap_start = None
+            self._tap_value = 0.0
+            return (steering_target, accel_target)
+
         now = time.time()
         steering_input = self._compute_tap_steering(now, steering_target)
         return (steering_input, accel_target)
@@ -81,12 +96,10 @@ class Commander:
         if self._tap_start is not None:
             elapsed = now - self._tap_start
             if elapsed < STEERING_TAP_DURATION:
-                # Tap is still within duration; hold the value
                 return self._tap_value
             else:
-                # Tap duration expired; reset
                 self._tap_start = None
                 self._tap_value = 0.0
 
-        # Step 3: Return 0.0 (no active tap)
+        # Step 3: No active tap
         return 0.0

@@ -23,7 +23,7 @@ import networking.camera_client as cam
 from networking.control_server import clear_control_conn, get_control_conn
 from perception.token_detector import detect_tokens
 from perception.scene_detector import detect_scene
-from strategy.state_machine import StateMachine
+from strategy.state_machine import DriveState, StateMachine
 from strategy.event_handler import handle_events
 from control.commander import Commander
 from core.shared_state import data_lock, shared_data
@@ -111,14 +111,16 @@ def processing_task() -> None:
         # can write Phase 2 state without importing shared_state directly
         handle_events(scene_state, shared_data, _state_machine)
 
-        # Step 6: State machine update — pass Phase 2 snapshot for challenge-aware decisions
+        # Step 6: State machine update — pass live shared_data so the state machine can
+        # write back light_restored and police_red_collected (one-shot flags).
         _state, steering_target, accel_target = _state_machine.update(
-            token_detections, scene_state, phase2_snapshot
+            token_detections, scene_state, shared_data
         )
 
-        # Step 7: Generate concrete control signals
+        # Step 7: Generate concrete control signals; emergency mode bypasses tap delay
+        is_emergency = (_state == DriveState.EMERGENCY_LANE_CHANGE)
         steering_input, acceleration_input = _commander.generate_controls(
-            steering_target, accel_target
+            steering_target, accel_target, emergency=is_emergency
         )
     except Exception as exc:
         print(f"[processing_task] Pipeline error: {exc}")
