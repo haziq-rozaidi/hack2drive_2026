@@ -6,16 +6,16 @@ Owner: Member C
 Public interface:
     detect_scene(front_frame, back_frame) -> dict
 
-Returned dict (all keys always present):
+Returned dict (all 5 keys always present):
     {
-        'lane_center_offset':    float,  # pixels; negative = car left of frame centre
-        'trailing_car_detected': bool,   # large vehicle approaching from behind
-        'brightness_low':        bool,   # mean brightness below threshold
+        'lane_center_offset':     float,  # pixels; negative = car left of frame centre
+        'trailing_car_detected':  bool,   # large vehicle approaching from behind
+        'trailing_car_proximity': float,  # proximity metric (0.0 to 1.0)
+        'brightness_low':         bool,   # mean brightness below threshold
+        'police_car_detected':    bool,   # police car detected ahead
     }
 
 Tune threshold constants in config.py against live simulator footage.
-
-AI assistance: generated with Claude (Anthropic) using docs/getting_started.md and docs/plan.md
 """
 
 import cv2
@@ -26,6 +26,9 @@ from config import (
     LANE_CENTER_PIXEL,
     TRAILING_CAR_MIN_AREA_RATIO,
     TRAILING_CAR_WIDTH_RATIO,
+    POLICE_CAR_MIN_AREA_RATIO,
+    POLICE_CAR_HSV_BLUE_LOWER,
+    POLICE_CAR_HSV_BLUE_UPPER,
 )
 
 
@@ -36,28 +39,28 @@ def detect_scene(
     """
     Analyse front and back camera frames to produce scene state.
 
-    Returns a dict with ALL of the following keys always present:
-        {
-            'lane_center_offset':    float,  # pixels; negative=car left, positive=car right
-            'trailing_car_detected': bool,
-            'brightness_low':        bool,
-        }
+    Returns a dict with ALL 5 keys always present.
     """
-    # Step 1: Safe defaults — returned as-is if cameras are not ready yet
+    # Safe defaults
     result = {
-        'lane_center_offset':    0.0,
-        'trailing_car_detected': False,
-        'brightness_low':        False,
+        'lane_center_offset':     0.0,
+        'trailing_car_detected':  False,
+        'trailing_car_proximity': 0.0,
+        'brightness_low':         False,
+        'police_car_detected':    False,
     }
 
-    # Step 2: Front camera — lane offset + brightness
+    # Front camera analysis
     if front_frame is not None:
         result['lane_center_offset'] = _estimate_lane_offset(front_frame)
         result['brightness_low']     = _check_low_brightness(front_frame)
+        result['police_car_detected'] = _detect_police_car(front_frame)
 
-    # Step 3: Back camera — trailing car
+    # Back camera analysis
     if back_frame is not None:
-        result['trailing_car_detected'] = _detect_trailing_car(back_frame)
+        detected, proximity = _detect_trailing_car(back_frame)
+        result['trailing_car_detected'] = detected
+        result['trailing_car_proximity'] = proximity
 
     return result
 
@@ -66,7 +69,7 @@ def detect_scene(
 # Private helpers
 # ---------------------------------------------------------------------------
 
-def _estimate_lane_offset(frame: np.ndarray) -> float:
+def _estimate_lane_offset(frame: np.ndarray, lane_center_override: float = None) -> float:
     """
     Estimate the car's horizontal offset from the road centre in pixels.
 
@@ -99,7 +102,10 @@ def _estimate_lane_offset(frame: np.ndarray) -> float:
 
     # Step 5: offset = mean of lane columns - expected centre pixel
     road_centre = float(np.mean(lane_cols))
-    return road_centre - LANE_CENTER_PIXEL
+    
+    # Derive lane center dynamically unless overridden
+    lane_center = lane_center_override if lane_center_override is not None else (w / 2.0)
+    return road_centre - lane_center
 
 
 def _check_low_brightness(frame: np.ndarray) -> bool:
@@ -110,12 +116,18 @@ def _check_low_brightness(frame: np.ndarray) -> bool:
     return float(np.mean(grey)) < LOW_BRIGHTNESS_THRESHOLD
 
 
-def _detect_trailing_car(back_frame: np.ndarray) -> bool:
+def _detect_trailing_car(back_frame: np.ndarray) -> tuple[bool, float]:
     """
-    Return True if a large vehicle is detected approaching from behind.
+    Detect a large vehicle approaching from behind.
+
+    Returns:
+        (detected: bool, proximity: float)
+        proximity is the largest matching contour area normalized by total frame area.
     """
     h, w  = back_frame.shape[:2]
     frame_area = h * w
+    if frame_area == 0:
+        return False, 0.0
 
     # Greyscale -> blur -> Canny
     grey    = cv2.cvtColor(back_frame, cv2.COLOR_BGR2GRAY)
@@ -124,15 +136,54 @@ def _detect_trailing_car(back_frame: np.ndarray) -> bool:
 
     contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
+    detected = False
+    max_area = 0.0
+
     for contour in contours:
         area = cv2.contourArea(contour)
         cx, cy, cw, ch = cv2.boundingRect(contour)
 
         area_ok   = area >= frame_area * TRAILING_CAR_MIN_AREA_RATIO
         width_ok  = cw   >= w          * TRAILING_CAR_WIDTH_RATIO
-        height_ok = ch   >= h          * 0.3
+        height_ok = ch   >= h          * 0.3 # height ratio check
 
         if area_ok and width_ok and height_ok:
+            detected = True
+            if area > max_area:
+                max_area = area
+
+    proximity = max_area / frame_area if frame_area > 0 else 0.0
+    return detected, proximity
+
+
+def _detect_police_car(front_frame: np.ndarray) -> bool:
+    """
+    Detect police emergency lights in the upper half of the front frame.
+    """
+    if front_frame is None:
+        return False
+
+    h, w = front_frame.shape[:2]
+    frame_area = h * w
+    if frame_area == 0:
+        return False
+
+    # Step 1: Crop upper 50% of front_frame (where approaching police lights appear)
+    upper_half = front_frame[0:int(h * 0.5), :]
+
+    # Step 2: HSV mask using police emergency blue bounds from config
+    hsv = cv2.cvtColor(upper_half, cv2.COLOR_BGR2HSV)
+    mask = cv2.inRange(
+        hsv,
+        np.array(POLICE_CAR_HSV_BLUE_LOWER, dtype=np.uint8),
+        np.array(POLICE_CAR_HSV_BLUE_UPPER, dtype=np.uint8),
+    )
+
+    # Step 3: Find contours; return True if any contour area exceeds threshold
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for contour in contours:
+        area = cv2.contourArea(contour)
+        if area >= POLICE_CAR_MIN_AREA_RATIO * frame_area:
             return True
 
     return False
