@@ -70,3 +70,40 @@ POLICE_CAR_HSV_BLUE_UPPER = (130, 255, 255)        # HSV upper bound for police 
 
 # ---- Frame Health ----
 FRAME_STALENESS_THRESHOLD: float = 1.0     # seconds before a frame is considered stale
+
+# =============================================================
+# Phase 3 — New constants for Golden Lane, Tactical Win, and
+#            token collection detection.
+#            Circulate this file to all members at Sprint 0 merge.
+# =============================================================
+
+# ---- Game Duration ----
+GAME_DURATION: float = 180.0               # seconds (Phase 3: 3-minute race)
+
+# ---- Golden Lane Event ----
+GOLDEN_LANE_DURATION: float = 5.0          # seconds the golden lane window is open
+NUM_LANES: int = 3                         # number of lanes in the track
+# Fractions of frame width defining left-edge of each lane [lane1_left, lane2_left, lane3_left, right-edge]
+LANE_BOUNDARY_FRACTIONS: tuple = (0.0, 0.333, 0.667, 1.0)
+
+# Golden lane HUD / token-density detection tuning (Member C tunes against live footage)
+GOLDEN_LANE_HUD_SPIKE_THRESHOLD: float = 30.0    # brightness delta above rolling baseline to flag a HUD flash
+GOLDEN_LANE_TOKEN_DENSITY_THRESHOLD: int = 500   # min green pixels in a lane segment to confirm lane number
+
+# ---- Tactical Win Condition ----
+TACTICAL_WIN_NET_SCORE: int = 60           # green_collected − red_collected must reach this value
+
+# ---- Token Collection Detection ----
+# A token that was visible in the previous frame with center_y > COLLECTION_NEAR_Y
+# and area > COLLECTION_PROXIMITY_AREA and is now absent is assumed collected.
+COLLECTION_NEAR_Y: int = 300              # y-pixel threshold — tune against live footage
+COLLECTION_PROXIMITY_AREA: int = 800     # minimum contour area to count as "close enough to collect"
+
+# ---- Event Rotation Timing (seconds within each 60 s cycle — informational) ----
+# Member D can use these to implement proactive positioning without hardcoding values.
+DARKNESS_WINDOW_END: float = 30.0          # darkness event clears by this second in each cycle
+POLICE_WINDOW_START: float = 30.0          # police car appears no earlier than this second
+POLICE_WINDOW_END: float = 50.0            # police car event clears by this second
+CHASING_CAR_A_WINDOW_END: float = 30.0    # first chasing car appears in 0–30 s window
+CHASING_CAR_B_FIXED_TIME: float = 50.0    # second chasing car always appears at ~50 s
+GOLDEN_LANE_WINDOW_END: float = 55.0       # golden lane event clears by this second

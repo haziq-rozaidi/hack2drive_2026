@@ -65,4 +65,32 @@ shared_data: dict[str, Any] = {
     'police_active':        False,   # bool — True while the police event window is open
     'police_start_time':    None,    # float | None — time.time() when event started
     'police_red_collected': False,   # bool — True once red token collected during event
+
+    # =========================================================
+    # Phase 3 — extended state
+    # =========================================================
+
+    # ---- Golden Lane Event ----
+    # Written by event_handler; read by state_machine and tasks.py
+    'golden_lane_active':     False,  # bool — True during the 5-second event window
+    'golden_lane_number':     None,   # int (1–3) | None — target lane for this event
+    'golden_lane_start_time': None,   # float | None — time.time() when event started
+    'golden_lane_passed':     False,  # bool — True once car was on the target lane at window end
+
+    # ---- Token Score Tracking ----
+    # Written by tasks.py after calling get_recent_collections()
+    'green_collected': 0,   # int — cumulative green tokens collected this run
+    'red_collected':   0,   # int — cumulative red tokens collected (penalised)
+    'net_token_score': 0,   # int — green_collected − red_collected (live)
+
+    # ---- Event Passage Flags ----
+    # Written by event_handler when each event is successfully handled
+    'darkness_passed':      False,  # bool — True after darkness restored (light_restored)
+    'police_passed':        False,  # bool — True after red token collected during police event
+    'chasing_car_a_passed': False,  # bool — True after 1st chasing car successfully avoided
+    'chasing_car_b_passed': False,  # bool — True after 2nd chasing car successfully avoided
+
+    # ---- Tactical Win ----
+    # Written once by tasks.py when all 5 passage flags are True AND net_token_score >= TACTICAL_WIN_NET_SCORE
+    'tactical_win_achieved': False,  # bool — True when all win conditions are satisfied
 }
