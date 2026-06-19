@@ -148,6 +148,7 @@ def _handle_chasing_car(
         else:
             emerg_dir = 'right'
         sm.force_state(DriveState.EMERGENCY_LANE_CHANGE, emerg_dir)
+        shared_data['chasing_car_b_passed'] = True
         print(f"[EventHandler] Proximity escalation! proximity={proximity:.2f}, emergency {emerg_dir}")
 
 
@@ -222,6 +223,7 @@ def _handle_golden_lane(
         shared_data['golden_lane_active']     = True
         shared_data['golden_lane_number']     = lane_num
         shared_data['golden_lane_start_time'] = time.time()
+        sm.force_state(DriveState.GOLDEN_LANE_NAVIGATE)
 
     # Window expiry check
     if golden_active:

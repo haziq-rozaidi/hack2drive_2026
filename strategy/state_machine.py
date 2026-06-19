@@ -17,6 +17,7 @@ from enum import Enum, auto
 from config import (
     LANE_CHANGE_HOLD_TIME,
     LANE_CHANGE_HOLD_TIME_EMERGENCY,
+    LOW_LIGHT_RESTORE_ACCEL,
     TOKEN_NEAR_Y,
     TOKEN_CENTER_DEADBAND,
     LANE_CENTER_PIXEL,
@@ -56,7 +57,6 @@ class StateMachine:
         self._state_entry_time: float = time.time()
         self._avoid_steer: float = 0.0      # held steering direction for AVOID_TOKEN
         self._emergency_steer: float = 1.0  # held emergency evasion steering direction
-        self._had_priority_token: bool = False  # track priority token disappearance
 
     # ------------------------------------------------------------------
     # Public API
@@ -95,7 +95,7 @@ class StateMachine:
                 self._transition(DriveState.CRUISE)
                 return (DriveState.CRUISE, 0.0, 1.0)
             else:
-                return (DriveState.LOW_LIGHT_RESPONSE, 0.0, -1.0)
+                return (DriveState.LOW_LIGHT_RESPONSE, 0.0, LOW_LIGHT_RESTORE_ACCEL)
 
         # ---- Priority 2: Timed lane change / avoid / emergency in progress ----
         if self.state in (
@@ -139,14 +139,12 @@ class StateMachine:
                 if t.get('priority') and t.get('type') == 'red'
             ]
             if priority_tokens:
-                self._had_priority_token = True
                 best = max(priority_tokens, key=lambda t: t.get('area', 0))
                 token_x, token_y = best['center']
                 
                 # Check if we ran over the priority red token (bottom of the screen)
                 if token_y > 350:
                     shared_data['police_red_collected'] = True
-                    self._had_priority_token = False
                     self._transition(DriveState.CRUISE)
                     return (self.state, 0.0, 1.0)
 
@@ -160,8 +158,6 @@ class StateMachine:
                 return (self.state, steer, 1.0)
             else:
                 return (self.state, 0.0, 1.0)
-        else:
-            self._had_priority_token = False
 
         # ---- Priority 6: Nearby red token (suppressed during police event) ----
         if not shared_data.get('police_active'):

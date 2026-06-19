@@ -27,7 +27,6 @@ from collections import deque
 
 from config import (
     LOW_BRIGHTNESS_THRESHOLD,
-    LANE_CENTER_PIXEL,
     TRAILING_CAR_MIN_AREA_RATIO,
     TRAILING_CAR_WIDTH_RATIO,
     POLICE_CAR_MIN_AREA_RATIO,
