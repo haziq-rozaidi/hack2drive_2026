@@ -1,11 +1,10 @@
 import sys
 import os
 import numpy as np
-
-# Ensure the project root is on sys.path when this script is run directly
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
 import cv2
+
+# Ensure project root is on sys.path
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from perception.token_detector import detect_tokens
 
@@ -26,7 +25,15 @@ if frame is None:
     frame[0:10, 0:10] = [255, 255, 255] # pass brightness test
     frame[200:280, 280:360] = [0, 255, 0] # green token
 
-detections = detect_tokens(frame, police_mode=False)
+# =====================================================
+# NORMAL MODE TEST
+# =====================================================
+detections = detect_tokens(
+    frame,
+    police_mode=False,
+    golden_lane_active=False,
+    golden_lane_number=None
+)
 
 frame_normal = frame.copy()
 
@@ -44,14 +51,20 @@ for detection in detections:
 
 cv2.imwrite("token_debug_output.png", frame_normal)
 
+
 # =====================================================
-# POLICE MODE TEST (PHASE 2 REQUIRED)
+# POLICE MODE TEST
 # =====================================================
 print("\n===== POLICE MODE =====")
 
 frame_police = frame.copy()
 
-detections_police = detect_tokens(frame_police, police_mode=True)
+detections_police = detect_tokens(
+    frame_police,
+    police_mode=True,
+    golden_lane_active=False,
+    golden_lane_number=None
+)
 
 for detection in detections_police:
     print(detection)
@@ -71,13 +84,20 @@ for detection in detections_police:
 
 cv2.imwrite("token_debug_police.png", frame_police)
 
+
 # =====================================================
-# DARK FRAME TEST (REQUIRED EDGE CASE)
+# DARK FRAME TEST
 # =====================================================
 print("\n===== DARK FRAME TEST =====")
 
 dark = np.zeros_like(frame)
-dark_result = detect_tokens(dark, police_mode=True)
+
+dark_result = detect_tokens(
+    dark,
+    police_mode=True,
+    golden_lane_active=False,
+    golden_lane_number=None
+)
 
 print("Dark frame result:", dark_result)
 
