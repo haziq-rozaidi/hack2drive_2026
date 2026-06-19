@@ -33,6 +33,7 @@ class DriveState(Enum):
     LOW_LIGHT_RESPONSE    = auto()   # emit acc=-1.0 once to restore light
     EMERGENCY_LANE_CHANGE = auto()   # hard lane change right, no tap delay
     POLICE_COLLECT_RED    = auto()   # steer toward priority red token
+    GOLDEN_LANE_NAVIGATE  = auto()   # steer toward golden lane; hold until arrived
 
 
 class StateMachine:
@@ -40,13 +41,14 @@ class StateMachine:
     Finite state machine that maps perception inputs to steering and acceleration targets.
 
     Priority order (highest first):
-        1. LOW_LIGHT_RESPONSE active        — emit accel=-1.0 once, set light_restored, → CRUISE
-        2. Timed lane-change / emergency    — hold steering until hold time expires
-        3. Police active, red not collected — steer toward priority=True red token
-        4. [Chasing car]                    — forced by event_handler; held by priority 2
-        5. Nearby red token (not police)    — AVOID_TOKEN: lane change away
-        6. Nearby green token               — COLLECT_TOKEN: steer toward centre
-        7. Default                          — CRUISE, steer=0.0, accel=1.0
+        1. LOW_LIGHT_RESPONSE active            — emit accel=-1.0 once, set light_restored, → CRUISE
+        2. Timed lane-change / emergency        — hold steering until hold time expires
+        3. Golden lane active, not yet passed   — GOLDEN_LANE_NAVIGATE: steer toward target lane
+        4. Police active, red not collected     — steer toward priority=True red token
+        5. [Chasing car]                        — forced by event_handler; held by priority 2
+        6. Nearby red token (not police)        — AVOID_TOKEN: lane change away
+        7. Nearby green token                   — COLLECT_TOKEN: steer toward centre (prefers golden lane)
+        8. Default                              — CRUISE, steer=0.0, accel=1.0
     """
 
     def __init__(self) -> None:
@@ -76,8 +78,12 @@ class StateMachine:
         Args:
             token_detections: Output of token_detector.detect_tokens() (includes 'priority' field).
             scene_state:      Output of scene_detector.detect_scene(), or None.
-            shared_data:      Phase 2 event state snapshot; LOW_LIGHT_RESPONSE writes light_restored.
+            shared_data:      Phase 2/3 event state snapshot; LOW_LIGHT_RESPONSE writes
+                              light_restored; GOLDEN_LANE_NAVIGATE reads golden_lane_active/
+                              golden_lane_number/golden_lane_passed.
         """
+        current_lane = scene_state.get('current_lane', 2) if scene_state else 2
+
         # ---- Priority 1: LOW_LIGHT_RESPONSE — one-shot light restore ----
         if self.state == DriveState.LOW_LIGHT_RESPONSE:
             is_brightness_restored = (scene_state is not None and not scene_state.get('brightness_low', True))
@@ -113,7 +119,19 @@ class StateMachine:
             else:
                 self._transition(DriveState.CRUISE)
 
-        # ---- Priority 3: Police active — collect priority red token ----
+        # ---- Priority 3: Golden lane active — navigate to target lane ----
+        if shared_data.get('golden_lane_active') and not shared_data.get('golden_lane_passed'):
+            target_lane = shared_data.get('golden_lane_number')
+            if target_lane is not None and target_lane != current_lane:
+                direction = -1.0 if target_lane < current_lane else 1.0
+                self._transition(DriveState.GOLDEN_LANE_NAVIGATE)
+                return (DriveState.GOLDEN_LANE_NAVIGATE, direction, 1.0)
+            else:
+                # Already on target lane — cruise in position
+                self._transition(DriveState.CRUISE)
+                return (DriveState.CRUISE, 0.0, 1.0)
+
+        # ---- Priority 4: Police active — collect priority red token ----
         if shared_data.get('police_active') and not shared_data.get('police_red_collected'):
             self._transition(DriveState.POLICE_COLLECT_RED)
             priority_tokens = [
@@ -145,7 +163,7 @@ class StateMachine:
         else:
             self._had_priority_token = False
 
-        # ---- Priority 5: Nearby red token (suppressed during police event) ----
+        # ---- Priority 6: Nearby red token (suppressed during police event) ----
         if not shared_data.get('police_active'):
             red_tokens = [
                 t for t in token_detections
@@ -161,13 +179,15 @@ class StateMachine:
                 self._transition(DriveState.AVOID_TOKEN)
                 return (self.state, self._avoid_steer, 1.0)
 
-        # ---- Priority 6: Nearby green token ----
+        # ---- Priority 7: Nearby green token (prefers tokens in the golden lane) ----
         green_tokens = [
             t for t in token_detections
             if t.get('type') == 'green' and t.get('center', (0, 0))[1] > TOKEN_NEAR_Y
         ]
         if green_tokens:
-            green_token = max(green_tokens, key=lambda t: t.get('area', 0))
+            golden_greens = [t for t in green_tokens if t.get('in_golden_lane')]
+            target_greens = golden_greens if golden_greens else green_tokens
+            green_token = max(target_greens, key=lambda t: t.get('area', 0))
             token_x = green_token['center'][0]
             self._transition(DriveState.COLLECT_TOKEN)
 
@@ -180,7 +200,7 @@ class StateMachine:
 
             return (self.state, steering, 1.0)
 
-        # ---- Priority 7: Default — cruise straight ----
+        # ---- Priority 8: Default — cruise straight ----
         self._transition(DriveState.CRUISE)
         return (self.state, 0.0, 1.0)
 
