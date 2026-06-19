@@ -6,13 +6,16 @@ Owner: Member C
 Public interface:
     detect_scene(front_frame, back_frame) -> dict
 
-Returned dict (all 5 keys always present):
+Returned dict (all 8 keys always present):
     {
         'lane_center_offset':     float,  # pixels; negative = car left of frame centre
         'trailing_car_detected':  bool,   # large vehicle approaching from behind
         'trailing_car_proximity': float,  # proximity metric (0.0 to 1.0)
         'brightness_low':         bool,   # mean brightness below threshold
         'police_car_detected':    bool,   # police car detected ahead
+        'golden_lane_detected':   bool,   # Golden Lane HUD flash detected
+        'golden_lane_number':     int | None,  # target lane (1–3) or None
+        'current_lane':           int,    # estimated current lane (1–3)
     }
 
 Tune threshold constants in config.py against live simulator footage.
@@ -49,7 +52,7 @@ def detect_scene(
     """
     Analyse front and back camera frames to produce scene state.
 
-    Returns a dict with ALL 5 keys always present.
+    Returns a dict with ALL 8 keys always present.
     """
     # Ensure standard 640x480 resolution for resolution-independent calculation
     if front_frame is not None and (front_frame.shape[1] != 640 or front_frame.shape[0] != 480):

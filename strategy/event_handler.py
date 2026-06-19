@@ -37,6 +37,12 @@ def handle_events(
     if scene_state is None:
         return
 
+    # Phase 3: set darkness_passed once light_restored becomes True (checked every cycle
+    # so it fires even though brightness_low may already be False at that point)
+    if shared_data.get('light_restored', False) and not shared_data.get('darkness_passed', False):
+        shared_data['darkness_passed'] = True
+        print("[EventHandler] [DARKNESS EVENT PASSED]")
+
     if scene_state.get('brightness_low', False):
         _handle_low_brightness(shared_data, state_machine)
 
@@ -119,13 +125,30 @@ def _handle_chasing_car(
 
         if shared_data.get('chasing_car_count', 0) == 1:
             sm.force_lane_change(direction)
+            shared_data['chasing_car_a_passed'] = True
+            print("[EventHandler] [CHASING CAR A EVENT PASSED]")
         elif shared_data.get('chasing_car_count', 0) >= 2:
             sm.force_state(DriveState.EMERGENCY_LANE_CHANGE, direction)
+            shared_data['chasing_car_b_passed'] = True
+            print("[EventHandler] [CHASING CAR B EVENT PASSED]")
 
     elif not trailing_detected and shared_data.get('chasing_car_active', False):
         # Falling edge — car is gone; ready for next appearance
         print("[EventHandler] Chasing car is gone.")
         shared_data['chasing_car_active'] = False
+
+    # Proximity-based escalation: if the trailing car is very close, escalate to
+    # EMERGENCY_LANE_CHANGE immediately regardless of chasing_car_count.
+    if trailing_detected and proximity > 0.20 and sm.state != DriveState.EMERGENCY_LANE_CHANGE:
+        lane_offset = scene_state.get('lane_center_offset', 0.0)
+        if lane_offset > 80:
+            emerg_dir = 'right'
+        elif lane_offset < -80:
+            emerg_dir = 'left'
+        else:
+            emerg_dir = 'right'
+        sm.force_state(DriveState.EMERGENCY_LANE_CHANGE, emerg_dir)
+        print(f"[EventHandler] Proximity escalation! proximity={proximity:.2f}, emergency {emerg_dir}")
 
 
 def _handle_police_car(
@@ -172,3 +195,46 @@ def _handle_police_car(
             ):
                 if sm.state != DriveState.POLICE_COLLECT_RED:
                     sm.force_state(DriveState.POLICE_COLLECT_RED)
+
+
+def _handle_golden_lane(
+    scene_state: dict,
+    shared_data: dict,
+    sm: StateMachine,
+) -> None:
+    """
+    Phase 3 — Golden Lane event.
+
+    On first visual detection of the Golden Lane HUD flash, opens a
+    GOLDEN_LANE_DURATION-second window and records the target lane number.
+    The state machine (Priority 3 in update()) handles steering toward the
+    target lane while the window is open.
+    At window expiry, sets golden_lane_passed=True if the car is on the
+    target lane; closes the window regardless.
+    """
+    golden_detected = scene_state.get('golden_lane_detected', False)
+    golden_active   = shared_data.get('golden_lane_active', False)
+
+    # Opening the window: first detection while not already active
+    if golden_detected and not golden_active:
+        lane_num = scene_state.get('golden_lane_number')
+        print(f"[EventHandler] Golden Lane event! Target lane: {lane_num}")
+        shared_data['golden_lane_active']     = True
+        shared_data['golden_lane_number']     = lane_num
+        shared_data['golden_lane_start_time'] = time.time()
+
+    # Window expiry check
+    if golden_active:
+        elapsed = time.time() - shared_data.get('golden_lane_start_time', time.time())
+        if elapsed >= GOLDEN_LANE_DURATION:
+            current_lane = scene_state.get('current_lane', 2)
+            target_lane  = shared_data.get('golden_lane_number')
+            if current_lane == target_lane:
+                shared_data['golden_lane_passed'] = True
+                print("[EventHandler] [GOLDEN LANE EVENT PASSED]")
+            else:
+                print(
+                    f"[EventHandler] [GOLDEN LANE EVENT FAILED] "
+                    f"on lane {current_lane}, target was {target_lane}"
+                )
+            shared_data['golden_lane_active'] = False

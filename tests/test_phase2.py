@@ -28,7 +28,7 @@ class TestPhase2BugsAndChallenges(unittest.TestCase):
     def setUp(self):
         # Reset module state/variables
         import perception.token_detector as td
-        td._prev_detections = []
+        td._prev_detections = None
 
     def test_rtos_sleep_time_clamping(self):
         # Negative sleep time should be clamped to 0.0 without errors
@@ -72,9 +72,9 @@ class TestPhase2BugsAndChallenges(unittest.TestCase):
         # Draw green circle
         cv2.circle(frame1, (300, 300), 15, (0, 255, 0), -1)
 
-        # First frame: should not emit since it's the first appearance (no history)
+        # First frame: warm-up cycle — all detections emitted without stability filtering
         detections1 = detect_tokens(frame1)
-        self.assertEqual(len(detections1), 0)
+        self.assertGreater(len(detections1), 0)
 
         # Second frame: green circle at same position (should emit)
         detections2 = detect_tokens(frame1)
