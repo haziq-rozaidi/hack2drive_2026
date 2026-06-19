@@ -55,6 +55,7 @@ class StateMachine:
         self.state: DriveState = DriveState.CRUISE
         self._state_entry_time: float = time.time()
         self._avoid_steer: float = 0.0      # held steering direction for AVOID_TOKEN
+        self._emergency_steer: float = 1.0  # held emergency evasion steering direction
         self._had_priority_token: bool = False  # track priority token disappearance
 
     # ------------------------------------------------------------------
@@ -85,9 +86,16 @@ class StateMachine:
 
         # ---- Priority 1: LOW_LIGHT_RESPONSE — one-shot light restore ----
         if self.state == DriveState.LOW_LIGHT_RESPONSE:
-            shared_data['light_restored'] = True
-            self._transition(DriveState.CRUISE)
-            return (DriveState.LOW_LIGHT_RESPONSE, 0.0, -1.0)
+            is_brightness_restored = (scene_state is not None and not scene_state.get('brightness_low', True))
+            timeout = self._time_in_state() > 0.5
+
+            if is_brightness_restored or timeout:
+                shared_data['light_restored'] = True
+                shared_data['low_light_active'] = False
+                self._transition(DriveState.CRUISE)
+                return (DriveState.CRUISE, 0.0, 1.0)
+            else:
+                return (DriveState.LOW_LIGHT_RESPONSE, 0.0, -1.0)
 
         # ---- Priority 2: Timed lane change / avoid / emergency in progress ----
         if self.state in (
@@ -107,7 +115,7 @@ class StateMachine:
 
         if self.state == DriveState.EMERGENCY_LANE_CHANGE:
             if self._time_in_state() < LANE_CHANGE_HOLD_TIME_EMERGENCY:
-                return (self.state, 1.0, 1.0)  # always steer right for emergency
+                return (self.state, self._emergency_steer, 1.0)
             else:
                 self._transition(DriveState.CRUISE)
 
@@ -133,19 +141,24 @@ class StateMachine:
             if priority_tokens:
                 self._had_priority_token = True
                 best = max(priority_tokens, key=lambda t: t.get('area', 0))
-                token_x = best['center'][0]
+                token_x, token_y = best['center']
+                
+                # Check if we ran over the priority red token (bottom of the screen)
+                if token_y > 350:
+                    shared_data['police_red_collected'] = True
+                    self._had_priority_token = False
+                    self._transition(DriveState.CRUISE)
+                    return (self.state, 0.0, 1.0)
+
+                # Decisive steering toward priority red token
                 if token_x < LANE_CENTER_PIXEL - TOKEN_CENTER_DEADBAND:
-                    steer = -0.5
+                    steer = -1.0
                 elif token_x > LANE_CENTER_PIXEL + TOKEN_CENTER_DEADBAND:
-                    steer = 0.5
+                    steer = 1.0
                 else:
                     steer = 0.0
                 return (self.state, steer, 1.0)
             else:
-                # Token was visible before but disappeared — assume collected
-                if self._had_priority_token:
-                    shared_data['police_red_collected'] = True
-                    self._had_priority_token = False
                 return (self.state, 0.0, 1.0)
         else:
             self._had_priority_token = False
@@ -204,13 +217,19 @@ class StateMachine:
         elif direction == 'right':
             self._transition(DriveState.LANE_CHANGE_RIGHT)
 
-    def force_state(self, new_state: DriveState) -> None:
+    def force_state(self, new_state: DriveState, direction: str = None) -> None:
         """
         Externally force the machine into a specific state (called by event_handler).
 
         Args:
             new_state: DriveState to transition to immediately.
+            direction: Optional direction parameter for EMERGENCY_LANE_CHANGE state.
         """
+        if new_state == DriveState.EMERGENCY_LANE_CHANGE:
+            if direction == 'left':
+                self._emergency_steer = -1.0
+            else:
+                self._emergency_steer = 1.0
         self._transition(new_state)
 
     # ------------------------------------------------------------------
@@ -219,6 +238,7 @@ class StateMachine:
 
     def _transition(self, new_state: DriveState) -> None:
         if self.state != new_state:
+            print(f"[StateMachine] State transition: {self.state.name} -> {new_state.name}")
             self.state = new_state
             self._state_entry_time = time.time()
 
