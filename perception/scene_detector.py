@@ -20,6 +20,7 @@ Tune threshold constants in config.py against live simulator footage.
 
 import cv2
 import numpy as np
+from collections import deque
 
 from config import (
     LOW_BRIGHTNESS_THRESHOLD,
@@ -29,7 +30,16 @@ from config import (
     POLICE_CAR_MIN_AREA_RATIO,
     POLICE_CAR_HSV_BLUE_LOWER,
     POLICE_CAR_HSV_BLUE_UPPER,
+    GREEN_HSV_LOWER,
+    GREEN_HSV_UPPER,
+    NUM_LANES,
+    LANE_BOUNDARY_FRACTIONS,
+    GOLDEN_LANE_HUD_SPIKE_THRESHOLD,
+    GOLDEN_LANE_TOKEN_DENSITY_THRESHOLD,
 )
+
+# Rolling baseline deque of the last 10 HUD brightness values for Golden Lane detection
+_hud_brightness_history = deque(maxlen=10)
 
 
 def detect_scene(
@@ -41,6 +51,12 @@ def detect_scene(
 
     Returns a dict with ALL 5 keys always present.
     """
+    # Ensure standard 640x480 resolution for resolution-independent calculation
+    if front_frame is not None and (front_frame.shape[1] != 640 or front_frame.shape[0] != 480):
+        front_frame = cv2.resize(front_frame, (640, 480))
+    if back_frame is not None and (back_frame.shape[1] != 640 or back_frame.shape[0] != 480):
+        back_frame = cv2.resize(back_frame, (640, 480))
+
     # Safe defaults
     result = {
         'lane_center_offset':     0.0,
@@ -48,13 +64,22 @@ def detect_scene(
         'trailing_car_proximity': 0.0,
         'brightness_low':         False,
         'police_car_detected':    False,
+        'golden_lane_detected':   False,
+        'golden_lane_number':     None,
+        'current_lane':           2,
     }
 
     # Front camera analysis
     if front_frame is not None:
-        result['lane_center_offset'] = _estimate_lane_offset(front_frame)
-        result['brightness_low']     = _check_low_brightness(front_frame)
-        result['police_car_detected'] = _detect_police_car(front_frame)
+        offset = _estimate_lane_offset(front_frame)
+        result['lane_center_offset']   = offset
+        result['current_lane']         = _estimate_current_lane(offset, front_frame.shape[1])
+        result['brightness_low']       = _check_low_brightness(front_frame)
+        result['police_car_detected']  = _detect_police_car(front_frame)
+        
+        detected, lane_num             = _detect_golden_lane_event(front_frame)
+        result['golden_lane_detected'] = detected
+        result['golden_lane_number']   = lane_num
 
     # Back camera analysis
     if back_frame is not None:
@@ -181,9 +206,81 @@ def _detect_police_car(front_frame: np.ndarray) -> bool:
 
     # Step 3: Find contours; return True if any contour area exceeds threshold
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    upper_area = upper_half.shape[0] * upper_half.shape[1]
     for contour in contours:
         area = cv2.contourArea(contour)
-        if area >= POLICE_CAR_MIN_AREA_RATIO * frame_area:
+        if area >= POLICE_CAR_MIN_AREA_RATIO * upper_area:
             return True
 
     return False
+
+
+def _detect_golden_lane_event(front_frame: np.ndarray) -> tuple[bool, int | None]:
+    """
+    Detect Golden Lane HUD brightness spike and identify the golden lane number.
+    
+    Returns:
+        (detected: bool, lane_number: int | None)
+    """
+    global _hud_brightness_history
+    if front_frame is None:
+        return False, None
+
+    h, w = front_frame.shape[:2]
+    
+    # Stage 1: Event trigger detection (HUD flash)
+    # Crop the top 15% of front_frame (HUD / text area)
+    hud_crop = front_frame[0:int(h * 0.15), :]
+    mean_brightness = float(np.mean(cv2.cvtColor(hud_crop, cv2.COLOR_BGR2GRAY)))
+
+    # Calculate rolling baseline mean
+    if len(_hud_brightness_history) > 0:
+        baseline_mean = sum(_hud_brightness_history) / len(_hud_brightness_history)
+    else:
+        baseline_mean = mean_brightness
+
+    # Check for HUD flash spike
+    is_spike = mean_brightness > baseline_mean + GOLDEN_LANE_HUD_SPIKE_THRESHOLD
+
+    # Append to rolling baseline history only if it's NOT a spike to prevent baseline drift
+    if not is_spike:
+        _hud_brightness_history.append(mean_brightness)
+
+    if not is_spike:
+        return False, None
+
+    # Stage 2: Lane number identification (token density)
+    hsv = cv2.cvtColor(front_frame, cv2.COLOR_BGR2HSV)
+    green_mask = cv2.inRange(
+        hsv,
+        np.array(GREEN_HSV_LOWER, dtype=np.uint8),
+        np.array(GREEN_HSV_UPPER, dtype=np.uint8),
+    )
+
+    lane_counts = []
+    for i in range(NUM_LANES):
+        x_start = int(LANE_BOUNDARY_FRACTIONS[i] * w)
+        x_end = int(LANE_BOUNDARY_FRACTIONS[i+1] * w)
+        lane_crop = green_mask[:, x_start:x_end]
+        count = int(np.sum(lane_crop > 0))
+        lane_counts.append((count, i + 1))
+
+    max_count, best_lane = max(lane_counts, key=lambda x: x[0])
+    if max_count >= GOLDEN_LANE_TOKEN_DENSITY_THRESHOLD:
+        return True, best_lane
+
+    return False, None
+
+
+def _estimate_current_lane(lane_center_offset: float, frame_width: float) -> int:
+    """
+    Estimate which lane (1-3) the car is currently on.
+    """
+    car_x = (frame_width / 2.0) + lane_center_offset
+    if car_x < frame_width * LANE_BOUNDARY_FRACTIONS[1]:
+        return 1
+    elif car_x < frame_width * LANE_BOUNDARY_FRACTIONS[2]:
+        return 2
+    else:
+        return 3
+

@@ -99,6 +99,11 @@ def read_single_camera(
         return
 
     try:
+        # Check if there is any frame data ready to read to avoid blocking the thread
+        readable, _, _ = select.select([sock], [], [], 0.0)
+        if not readable:
+            return
+
         latest_frame_data = None
 
         # Read the first available frame
@@ -135,9 +140,6 @@ def read_single_camera(
                         shared_data['front_frame_time'] = time.time()
                     else:
                         shared_data['back_frame_time'] = time.time()
-                frame_resized = cv2.resize(frame, (640, 480))
-                cv2.imshow(window_name, frame_resized)
-                cv2.waitKey(1)
 
     except Exception:
         pass
