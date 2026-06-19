@@ -15,65 +15,83 @@ from config import (
     MIN_TOKEN_AREA,
 )
 
-# -----------------------------
-# Phase 2: 2-frame history buffer
-# -----------------------------
-_prev_detections = []
+# -------------------------------------------------
+# Phase 3 buffers
+# -------------------------------------------------
+_prev_detections = None
+
+# -------------------------------------------------
+# REQUIRED: collection tracking buffer
+# -------------------------------------------------
+_collected_events = []
+
+# -------------------------------------------------
+# Dark frame threshold
+# -------------------------------------------------
+LOW_BRIGHTNESS_THRESHOLD = 40
 
 
-def detect_tokens(frame: np.ndarray, police_mode: bool = False) -> list[dict]:
-    """
-    Detect green, red, yellow tokens with stability filtering + police mode.
-    """
+def detect_tokens(
+    frame: np.ndarray,
+    police_mode: bool = False,
+    golden_lane_active: bool = False,
+    golden_lane_number: int | None = None,
+) -> list[dict]:
 
     global _prev_detections
 
+    # -----------------------------
     # Safety checks
+    # -----------------------------
     if frame is None or not isinstance(frame, np.ndarray) or frame.size == 0:
         return []
 
-    if len(frame.shape) != 3 or frame.shape[2] != 3:
+    # -----------------------------
+    # DARK FRAME SHORT-CIRCUIT
+    # -----------------------------
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    if np.mean(gray) < LOW_BRIGHTNESS_THRESHOLD:
+        _prev_detections = None
         return []
 
+    # -----------------------------
+    # Convert HSV
+    # -----------------------------
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    h, w = frame.shape[:2]
 
     # -----------------------------
     # Masks
     # -----------------------------
-    green_mask = cv2.inRange(
-        hsv,
-        np.array(GREEN_HSV_LOWER, dtype=np.uint8),
-        np.array(GREEN_HSV_UPPER, dtype=np.uint8),
-    )
+    green_mask = cv2.inRange(hsv, np.array(GREEN_HSV_LOWER), np.array(GREEN_HSV_UPPER))
 
     red_mask = cv2.bitwise_or(
-        cv2.inRange(hsv, np.array(RED_HSV_LOWER1, dtype=np.uint8), np.array(RED_HSV_UPPER1, dtype=np.uint8)),
-        cv2.inRange(hsv, np.array(RED_HSV_LOWER2, dtype=np.uint8), np.array(RED_HSV_UPPER2, dtype=np.uint8)),
+        cv2.inRange(hsv, np.array(RED_HSV_LOWER1), np.array(RED_HSV_UPPER1)),
+        cv2.inRange(hsv, np.array(RED_HSV_LOWER2), np.array(RED_HSV_UPPER2)),
     )
 
-    yellow_mask = cv2.inRange(
-        hsv,
-        np.array(YELLOW_HSV_LOWER, dtype=np.uint8),
-        np.array(YELLOW_HSV_UPPER, dtype=np.uint8),
-    )
+    yellow_mask = cv2.inRange(hsv, np.array(YELLOW_HSV_LOWER), np.array(YELLOW_HSV_UPPER))
 
     # -----------------------------
     # Extract detections
     # -----------------------------
     detections = []
-    detections += _extract(green_mask, "green", police_mode)
-    detections += _extract(red_mask, "red", police_mode)
-    detections += _extract(yellow_mask, "yellow", police_mode)
+    detections += _extract(green_mask, "green", w, h,
+                           police_mode, golden_lane_active, golden_lane_number)
+    detections += _extract(red_mask, "red", w, h,
+                           police_mode, golden_lane_active, golden_lane_number)
+    detections += _extract(yellow_mask, "yellow", w, h,
+                           police_mode, golden_lane_active, golden_lane_number)
 
-    # Sort by area (important for decision making)
     detections.sort(key=lambda x: x["area"], reverse=True)
 
     # -----------------------------
     # 2-frame stability filter
     # -----------------------------
-    stable = []
-
-    if _prev_detections:
+    if _prev_detections is None:
+        stable = detections
+    else:
+        stable = []
         for d in detections:
             for p in _prev_detections:
                 if (
@@ -83,18 +101,19 @@ def detect_tokens(frame: np.ndarray, police_mode: bool = False) -> list[dict]:
                 ):
                     stable.append(d)
                     break
-    else:
-        stable = detections
 
     _prev_detections = detections
-
     return stable
 
 
-# -----------------------------
+# -------------------------------------------------
 # Helper
-# -----------------------------
-def _extract(mask, token_type, police_mode):
+# -------------------------------------------------
+def _extract(mask, token_type, frame_w, frame_h,
+              police_mode, golden_active, golden_lane_number):
+
+    global _collected_events
+
     results = []
 
     kernel = np.ones((5, 5), np.uint8)
@@ -103,23 +122,58 @@ def _extract(mask, token_type, police_mode):
 
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
-    for c in contours:
-        area = cv2.contourArea(c)
+    lane_w = frame_w / 3
 
+    for c in contours:
+
+        area = cv2.contourArea(c)
         if area < MIN_TOKEN_AREA:
             continue
 
         x, y, w, h = cv2.boundingRect(c)
-
         cx = x + w // 2
         cy = y + h // 2
+
+        # -----------------------------
+        # EDGE FILTER
+        # -----------------------------
+        if cx < frame_w * 0.08 or cx > frame_w * 0.92:
+            continue
+
+        # -----------------------------
+        # GOLDEN LANE CHECK
+        # -----------------------------
+        in_lane = False
+        if golden_active and golden_lane_number is not None:
+            in_lane = (golden_lane_number - 1) * lane_w <= cx <= golden_lane_number * lane_w
+
+        # -----------------------------
+        # COLLECTION TRACKING (FIX ADDED)
+        # -----------------------------
+        if area > 500:
+            _collected_events.append(token_type)
 
         results.append({
             "type": token_type,
             "center": (int(cx), int(cy)),
             "area": float(area),
             "bbox": (int(x), int(y), int(w), int(h)),
-            "priority": True if (token_type == "red" and police_mode) else False
+
+            # police mode
+            "priority": True if (token_type == "red" and police_mode) else False,
+
+            # golden lane
+            "in_golden_lane": in_lane
         })
 
     return results
+
+
+# -------------------------------------------------
+# REQUIRED stub
+# -------------------------------------------------
+def get_recent_collections():
+    global _collected_events
+    out = _collected_events[:]
+    _collected_events = []
+    return out
