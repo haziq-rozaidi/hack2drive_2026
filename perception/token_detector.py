@@ -13,19 +13,18 @@ from config import (
     RED_HSV_LOWER2, RED_HSV_UPPER2,
     YELLOW_HSV_LOWER, YELLOW_HSV_UPPER,
     MIN_TOKEN_AREA,
+    LOW_BRIGHTNESS_THRESHOLD,
 )
 
-# -----------------------------
-# Phase 2: 2-frame history buffer
-# -----------------------------
+# 2-frame history buffer
 _prev_detections = []
 
 
 def detect_tokens(frame: np.ndarray, police_mode: bool = False) -> list[dict]:
     """
     Detect green, red, yellow tokens with stability filtering + police mode.
+    Resizes incoming frames to standard 640x480 for resolution independence.
     """
-
     global _prev_detections
 
     # Safety checks
@@ -33,6 +32,16 @@ def detect_tokens(frame: np.ndarray, police_mode: bool = False) -> list[dict]:
         return []
 
     if len(frame.shape) != 3 or frame.shape[2] != 3:
+        return []
+
+    # Ensure frame is 640x480 for resolution-independent calculation
+    if frame.shape[1] != 640 or frame.shape[0] != 480:
+        frame = cv2.resize(frame, (640, 480))
+
+    # Dark-frame short-circuit
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    if float(np.mean(gray)) < LOW_BRIGHTNESS_THRESHOLD:
+        _prev_detections = []
         return []
 
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
@@ -84,7 +93,7 @@ def detect_tokens(frame: np.ndarray, police_mode: bool = False) -> list[dict]:
                     stable.append(d)
                     break
     else:
-        stable = detections
+        stable = []
 
     _prev_detections = detections
 
@@ -97,11 +106,14 @@ def detect_tokens(frame: np.ndarray, police_mode: bool = False) -> list[dict]:
 def _extract(mask, token_type, police_mode):
     results = []
 
-    kernel = np.ones((5, 5), np.uint8)
+    # 3x3 kernel is much faster and cleaner
+    kernel = np.ones((3, 3), np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
 
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    frame_height, frame_width = mask.shape[:2]
 
     for c in contours:
         area = cv2.contourArea(c)
@@ -113,6 +125,23 @@ def _extract(mask, token_type, police_mode):
 
         cx = x + w // 2
         cy = y + h // 2
+
+        # Ignore HUD / score area at the top
+        if cy < frame_height * 0.25:
+            continue
+
+        # Ignore very bottom area where the player's car appears
+        if cy > frame_height * 0.90:
+            continue
+
+        # Ignore objects too close to the left or right screen edge
+        if cx < frame_width * 0.08 or cx > frame_width * 0.92:
+            continue
+
+        # Aspect ratio check to filter out long horizontal/vertical road borders
+        aspect_ratio = w / float(h)
+        if aspect_ratio < 0.45 or aspect_ratio > 2.2:
+            continue
 
         results.append({
             "type": token_type,

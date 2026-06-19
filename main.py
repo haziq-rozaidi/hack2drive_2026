@@ -78,9 +78,28 @@ def main() -> None:
     print(f"game_start_time recorded: {shared_state.shared_data['game_start_time']:.3f}")
 
     # Keep main thread alive until stop_event is set or Ctrl+C received
+    # Run OpenCV GUI window updates in the main thread at ~30 FPS
     try:
         while not shared_state.stop_event.is_set():
-            time.sleep(0.5)
+            with shared_state.data_lock:
+                front_frame = shared_state.shared_data.get('latest_front_frame')
+                back_frame = shared_state.shared_data.get('latest_back_frame')
+
+            try:
+                if front_frame is not None:
+                    front_resized = cv2.resize(front_frame, (640, 480))
+                    cv2.imshow("Front Camera", front_resized)
+                if back_frame is not None:
+                    back_resized = cv2.resize(back_frame, (640, 480))
+                    cv2.imshow("Back Camera", back_resized)
+            except Exception as e:
+                print(f"[GUI] Display error: {e}")
+
+            # cv2.waitKey(30) pumps the GUI event queue and limits rendering to ~30 FPS
+            if cv2.waitKey(30) & 0xFF == 27:  # Stop on ESC key
+                print("\nESC key pressed. Stopping system...")
+                shared_state.stop_event.set()
+                break
     except KeyboardInterrupt:
         print("\nKeyboard Interrupt detected. Stopping system...")
         shared_state.stop_event.set()
